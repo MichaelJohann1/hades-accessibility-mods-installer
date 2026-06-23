@@ -17,7 +17,7 @@ import webbrowser
 import wx
 
 # Installer version
-INSTALLER_VERSION = "1.9"
+INSTALLER_VERSION = "1.10"
 
 # GitHub repo info
 GITHUB_MOD_REPO = "MichaelJohann1/hades-accessibility-mods"
@@ -313,6 +313,22 @@ def _version_newer(remote, local):
         return False
 
 
+def _clean_release_body(body):
+    """Strip basic Markdown (heading hashes) from a GitHub release body so it
+    reads cleanly in a plain wx dialog / to a screen reader. Bullet dashes are
+    left intact."""
+    out = []
+    for line in body.replace("\r\n", "\n").split("\n"):
+        line = line.rstrip()
+        if line.lstrip().startswith("#"):
+            line = line.lstrip("#").strip()
+        out.append(line)
+    text = "\n".join(out)
+    while "\n\n\n" in text:
+        text = text.replace("\n\n\n", "\n\n")
+    return text.strip()
+
+
 class InstallerFrame(wx.Frame):
     def __init__(self):
         super().__init__(None, title=f"Hades Accessibility Mods Installer v{INSTALLER_VERSION}", style=wx.DEFAULT_FRAME_STYLE & ~(wx.RESIZE_BORDER | wx.MAXIMIZE_BOX))
@@ -396,21 +412,33 @@ class InstallerFrame(wx.Frame):
         wx.CallAfter(self._show_mod_update_if_available, tag, body)
 
     def _show_mod_update_if_available(self, tag, body):
-        """Show mod update dialog if a newer version is available."""
+        """On startup, show the latest GitHub release info.
+
+        If no mod is installed yet, show the most recent release notes so the
+        user sees what they're about to install. If an older version is
+        installed, offer to update to the newer one.
+        """
         if not self.game_dir or not tag:
             return
 
         x64_dir = os.path.join(self.game_dir, "x64")
         installed_version = get_installed_mod_version(x64_dir)
         if not installed_version:
-            return  # First install, no update check needed
+            # No mod installed yet — show the most recent release message.
+            nvda_speak(f"Latest version available: {tag}.")
+            msg = f"Latest version available: {tag}\n"
+            if body:
+                msg += f"\nWhat's new:\n{_clean_release_body(body)}"
+            msg += "\n\nClick \"Install Hades Mods\" to install it."
+            wx.MessageBox(msg, "Latest Version Available", wx.OK | wx.ICON_INFORMATION, self)
+            return
 
         if not _mod_version_newer(tag, installed_version):
             return  # Already up to date
 
         msg = f"A new mod version is available: {tag}\nYou currently have: {installed_version}\n"
         if body:
-            msg += f"\nChanges:\n{body}"
+            msg += f"\nChanges:\n{_clean_release_body(body)}"
         msg += "\n\nWould you like to install the update?"
 
         nvda_speak(f"New mod version available: {tag}. You have {installed_version}.")

@@ -1,5 +1,11 @@
 Hades Accessibility Mods Installer Changelog
 
+*Version 1.10: Released 06/23/2026
+When no mod is installed yet, the installer now shows the most recent release's notes (what's new) so you can see what you're about to install.
+
+*Version 1.9: Released 03/23/2026
+Subtitle files are now extracted from the release zip and installed to the game's x64/subtitles/ folder.
+
 *Version 1.8: Released 03/11/2026
 Language files are now automatically installed from the release zip to the game's x64/languages/ folder.
 License files are now installed to the game's x64/ folder and the View License buttons open the local files instead of GitHub.
