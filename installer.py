@@ -17,7 +17,7 @@ import webbrowser
 import wx
 
 # Installer version
-INSTALLER_VERSION = "1.10"
+INSTALLER_VERSION = "1.11"
 
 # GitHub repo info
 GITHUB_MOD_REPO = "MichaelJohann1/hades-accessibility-mods"
@@ -28,6 +28,7 @@ GITHUB_MOD_API_RELEASES = f"https://api.github.com/repos/{GITHUB_MOD_REPO}/relea
 GITHUB_INSTALLER_API_RELEASES = f"https://api.github.com/repos/{GITHUB_INSTALLER_REPO}/releases"
 LICENSE_FILE = "LICENSE.txt"
 ORIGINAL_LICENSE_FILE = "LICENSE-ORIGINAL.txt"
+THIRD_PARTY_LICENSE_FILE = "THIRD-PARTY-LICENSES.md"
 
 # Files to download and install to x64 folder
 INSTALL_FILES = [
@@ -377,6 +378,8 @@ class InstallerFrame(wx.Frame):
         license_sizer.Add(self.license_btn, 0)
         self.original_license_btn = wx.Button(panel, label="View Original License")
         license_sizer.Add(self.original_license_btn, 0, wx.LEFT, 5)
+        self.third_party_license_btn = wx.Button(panel, label="View Third-Party Licenses")
+        license_sizer.Add(self.third_party_license_btn, 0, wx.LEFT, 5)
         main_sizer.Add(license_sizer, 0, wx.LEFT | wx.TOP | wx.BOTTOM, 10)
 
         # Log area (read-only)
@@ -392,6 +395,7 @@ class InstallerFrame(wx.Frame):
         self.log_btn.Bind(wx.EVT_BUTTON, self.on_open_debug_log_folder)
         self.license_btn.Bind(wx.EVT_BUTTON, self.on_view_license)
         self.original_license_btn.Bind(wx.EVT_BUTTON, self.on_view_original_license)
+        self.third_party_license_btn.Bind(wx.EVT_BUTTON, self.on_view_third_party_license)
         self.exit_btn.Bind(wx.EVT_BUTTON, self.on_exit)
 
         self.Centre()
@@ -621,7 +625,7 @@ class InstallerFrame(wx.Frame):
 
                         # Extract license files to x64 directory
                         lic_count = 0
-                        for lic_file in [LICENSE_FILE, ORIGINAL_LICENSE_FILE]:
+                        for lic_file in [LICENSE_FILE, ORIGINAL_LICENSE_FILE, THIRD_PARTY_LICENSE_FILE]:
                             zip_path = self._find_in_zip(zip_contents, lic_file)
                             if zip_path:
                                 try:
@@ -790,6 +794,15 @@ class InstallerFrame(wx.Frame):
                 os.startfile(path)
                 return
         self.log("Original license file not found. Install the mods first.")
+
+    def on_view_third_party_license(self, event):
+        x64 = self._get_x64_dir()
+        if x64:
+            path = os.path.join(x64, THIRD_PARTY_LICENSE_FILE)
+            if os.path.isfile(path):
+                os.startfile(path)
+                return
+        self.log("Third-party license file not found. Install the mods first.")
 
     def on_exit(self, event):
         self.Close()

@@ -1,5 +1,8 @@
 Hades Accessibility Mods Installer Changelog
 
+*Version 1.11: Released 07/14/2026
+Third-party license notices (MinHook, ModUtil, Tolk, NVDA Controller Client) are now extracted from the release zip to the game's x64/ folder, and a "View Third-Party Licenses" button was added next to the existing license buttons.
+
 *Version 1.10: Released 06/23/2026
 When no mod is installed yet, the installer now shows the most recent release's notes (what's new) so you can see what you're about to install.
 
