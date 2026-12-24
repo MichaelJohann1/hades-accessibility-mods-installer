@@ -1,5 +1,5 @@
 """
-Hades Accessibility Mods Installer v1.9
+Hades Accessibility Mods Installer
 Downloads the latest mod files from GitHub and installs them to the Hades game directory.
 """
 
@@ -17,7 +17,7 @@ import webbrowser
 import wx
 
 # Installer version
-INSTALLER_VERSION = "1.11"
+INSTALLER_VERSION = "1.12"
 
 # GitHub repo info
 GITHUB_MOD_REPO = "MichaelJohann1/hades-accessibility-mods"
@@ -30,7 +30,7 @@ LICENSE_FILE = "LICENSE.txt"
 ORIGINAL_LICENSE_FILE = "LICENSE-ORIGINAL.txt"
 THIRD_PARTY_LICENSE_FILE = "THIRD-PARTY-LICENSES.md"
 
-# Files to download and install to x64 folder
+# Files to download and install next to Hades.exe (the x64 folder)
 INSTALL_FILES = [
     "xinput1_4.dll",
     "Tolk.dll",
@@ -43,6 +43,12 @@ CHANGELOG_FILE = "changelog.txt"
 
 # Installer exe name on GitHub releases
 INSTALLER_EXE_NAME = "HadesAccessibilityInstaller.exe"
+
+# The game program. The mod files go in the same folder.
+GAME_EXE = "Hades.exe"
+
+# Folders with other builds of the game (32-bit and Vulkan), which the mod does not work with
+OTHER_BUILDS = ("x86", "x64vk")
 
 # Version tracking file in game's x64 directory
 VERSION_FILE = ".mod_version"
@@ -214,6 +220,35 @@ def find_game_directory():
         hades_exe = os.path.join(hades_dir, "x64", "Hades.exe")
         if os.path.isfile(hades_exe):
             return hades_dir
+    return ""
+
+
+def find_exe_dir(path):
+    """Find the folder that holds Hades.exe, starting from the folder the user chose.
+    That is its x64 folder in a normal install. Copies without one, such as some from
+    other stores, have the exe in the folder itself or up to two folders down.
+    Returns "" if there is no Hades.exe.
+    """
+    if os.path.isfile(path):
+        path = os.path.dirname(path)
+    if os.path.basename(os.path.normpath(path)).lower() in OTHER_BUILDS:
+        path = os.path.dirname(os.path.normpath(path))
+    for folder in (os.path.join(path, "x64"), path):
+        if os.path.isfile(os.path.join(folder, GAME_EXE)):
+            return folder
+    level = [path]
+    for _ in range(2):
+        subfolders = []
+        for parent in level:
+            try:
+                with os.scandir(parent) as entries:
+                    subfolders += sorted(e.path for e in entries if e.is_dir() and e.name.lower() not in OTHER_BUILDS)
+            except OSError:
+                continue
+        for folder in subfolders:
+            if os.path.isfile(os.path.join(folder, GAME_EXE)):
+                return folder
+        level = subfolders
     return ""
 
 
@@ -425,7 +460,7 @@ class InstallerFrame(wx.Frame):
         if not self.game_dir or not tag:
             return
 
-        x64_dir = os.path.join(self.game_dir, "x64")
+        x64_dir = find_exe_dir(self.game_dir)
         installed_version = get_installed_mod_version(x64_dir)
         if not installed_version:
             # No mod installed yet — show the most recent release message.
@@ -470,26 +505,20 @@ class InstallerFrame(wx.Frame):
             self.log("Error: Please select the Hades game directory.")
             return
 
-        x64_dir = os.path.join(game_dir, "x64")
-
-        # Maybe they selected the x64 folder directly
-        if not os.path.isdir(x64_dir):
-            if os.path.basename(game_dir).lower() == "x64":
-                x64_dir = game_dir
-                game_dir = os.path.dirname(game_dir)
-            else:
-                self.log("Error: Could not find the x64 folder in the selected directory.")
-                self.log("Please select the Hades game directory (e.g. Steam\\steamapps\\common\\Hades).")
+        x64_dir = find_exe_dir(game_dir)
+        if not x64_dir:
+            x64_dir = os.path.join(game_dir, "x64")
+            if not os.path.isdir(x64_dir):
+                self.log("Error: Could not find Hades.exe in the selected folder.")
+                self.log("Please select the folder Hades is installed in (e.g. Steam\\steamapps\\common\\Hades).")
                 return
-
-        # Check for Hades.exe
-        hades_exe = os.path.join(x64_dir, "Hades.exe")
-        if not os.path.isfile(hades_exe):
             result = wx.MessageBox(
                 "Hades.exe was not found in the x64 folder.\nAre you sure this is the correct Hades directory?",
                 "Warning", wx.YES_NO | wx.ICON_WARNING, self)
             if result != wx.YES:
                 return
+        elif os.path.basename(x64_dir).lower() != "x64":
+            self.log("No x64 folder found. Installing next to Hades.exe instead.")
 
         self.game_x64_dir = x64_dir
         self.install_btn.Disable()
@@ -718,7 +747,8 @@ class InstallerFrame(wx.Frame):
             errors.append(f"Unexpected error: {e}")
 
         # Clean up old mod files (Content/Mods/, modimporter.py, mod.log)
-        game_dir = os.path.dirname(x64_dir)
+        # Content is next to the x64 folder, or next to Hades.exe if there is no x64 folder
+        game_dir = os.path.dirname(x64_dir) if os.path.basename(x64_dir).lower() == "x64" else x64_dir
         self.log("Checking for old mod files...")
         removed = remove_old_mod_files(game_dir, self.log)
         if removed:
@@ -773,9 +803,7 @@ class InstallerFrame(wx.Frame):
         if self.game_x64_dir:
             return self.game_x64_dir
         game_dir = self.dir_text.GetValue().strip()
-        if game_dir:
-            return os.path.join(game_dir, "x64")
-        return ""
+        return find_exe_dir(game_dir) if game_dir else ""
 
     def on_view_license(self, event):
         x64 = self._get_x64_dir()

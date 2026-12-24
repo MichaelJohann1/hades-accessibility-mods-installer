@@ -1,5 +1,9 @@
 Hades Accessibility Mods Installer Changelog
 
+*Version 1.12: Released 12/24/2026
+If the game has no x64 folder, the installer now looks for Hades.exe in the folder you chose, and up to two folders inside it, and puts the mod files next to it. Before, it stopped with an error.
+If Hades.exe is not in the folder you chose, the installer now says so.
+
 *Version 1.11: Released 07/14/2026
 Third-party license notices (MinHook, ModUtil, Tolk, NVDA Controller Client) are now extracted from the release zip to the game's x64/ folder, and a "View Third-Party Licenses" button was added next to the existing license buttons.
 
