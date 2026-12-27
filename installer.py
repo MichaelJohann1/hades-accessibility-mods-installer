@@ -3,7 +3,11 @@ Hades Accessibility Mods Installer
 Downloads the latest mod files from GitHub and installs them to the Hades game directory.
 """
 
+import datetime
+import hashlib
 import os
+import re
+import shutil
 import sys
 import ctypes
 import urllib.request
@@ -17,7 +21,7 @@ import webbrowser
 import wx
 
 # Installer version
-INSTALLER_VERSION = "1.12"
+INSTALLER_VERSION = "1.13"
 
 # GitHub repo info
 GITHUB_MOD_REPO = "MichaelJohann1/hades-accessibility-mods"
@@ -33,9 +37,46 @@ THIRD_PARTY_LICENSE_FILE = "THIRD-PARTY-LICENSES.md"
 # Files to download and install next to Hades.exe (the x64 folder)
 INSTALL_FILES = [
     "xinput1_4.dll",
+]
+
+# Speech files that mod versions up to 37 need. Newer versions have speech built in, so these
+# are installed if the release has them, and removed if it does not.
+OLD_SPEECH_FILES = [
     "Tolk.dll",
     "nvdaControllerClient64.dll",
 ]
+
+# Our own mods that old versions installed as folders in Content/Mods
+OLD_MOD_FOLDERS = [
+    "AccesibilityDoor-MenuVer", "AccesibilityResourceMenu", "AccesibilityStoreMenu", "AccessibleBoonInfo",
+    "AccessibleBoons", "AccessibleBroker", "AccessibleCodex", "AccessibleContractor",
+    "AccessibleFountainBeacon", "AccessibleGameStats", "AccessibleKeepsakes", "AccessibleMirror",
+    "AccessibleMusicPlayer", "AccessibleNotifications", "AccessiblePact", "AccessiblePool",
+    "AccessibleQuestLog", "AccessibleRunClear", "AccessibleRunHistory", "AccessibleScrying",
+    "AccessibleTraitTray", "AccessibleWeaponUpgrade", "AccessibleWell", "GodGaugeSounds", "NoTrapDamage",
+    "RelationshipMenu", "RewardMenu",
+]
+
+# ModUtil, which other mods need. 2.10.0 is the last version for this game (3.0 and later are for
+# Hades II). It comes with the installer, in the ModUtil folder.
+MODUTIL_VERSION = "2.10.0"
+MODUTIL_SCRIPTS = ["ModUtil.lua", "ModUtil.Extra.lua", "ModUtil.Main.lua", "ModUtil.Compat.lua", "ModUtil.Hades.lua"]
+
+# ModUtil has no version number in it, so older releases are known by the start of the SHA-256 of
+# ModUtil.lua (with Unix line ends)
+OLD_MODUTIL_HASHES = {
+    "c33608b5872f1c50": "2.0.9",
+    "7dcfd5f94493a61d": "2.1.0",
+    "ec9e758cb05acbf6": "2.2.0",
+    "5ac8ced23daed2a2": "2.3",
+    "959e90092e80f04a": "2.4.0",
+    "fa0391f0d0c1a505": "2.5.0",
+    "28e371d62ae935b1": "2.6.0",
+    "d1631d14340c6ab1": "2.6 or 2.7",
+    "df4509de1fac5404": "2.8.0",
+    "bbe8acc68ca84154": "2.8.1",
+    "873f98950c380864": "2.9.0",
+}
 
 # Extra files (for saving to installer folder)
 README_FILE = "readme.html"
@@ -270,43 +311,198 @@ def get_installer_path():
         return os.path.abspath(sys.argv[0])
 
 
+def get_resource_path(name):
+    """Get the path of a file that comes with the installer."""
+    return os.path.join(getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__)), name)
+
+
+def old_modutil_version(folder):
+    """The version of an out-of-date ModUtil, or "" if it is current, unknown or not there.
+    Those before 2.0.9, such as the one our old versions came with, are one file, and with them
+    the current game freezes when you change rooms. An unknown one may be somebody's own
+    version, so it is not called old.
+    """
+    try:
+        with open(os.path.join(folder, "ModUtil.lua"), "rb") as f:
+            data = f.read().replace(b"\r\n", b"\n")
+    except OSError:
+        return ""
+    if not os.path.isfile(os.path.join(folder, "ModUtil.Main.lua")):
+        return "from 2021"
+    return OLD_MODUTIL_HASHES.get(hashlib.sha256(data).hexdigest()[:16], "")
+
+
+def import_modutil(content_dir, log_func):
+    """Load the updated ModUtil in the game's scripts, the way the mod importer does it, so that
+    the player does not have to run the importer. Does nothing if ModUtil was not loaded before.
+    Returns False if the scripts could not be changed; they are then as they were.
+    """
+    scripts = os.path.join(content_dir, "Scripts")
+    main = os.path.join(scripts, "Main.lua")
+    backup = os.path.join(content_dir, "Backup", "Scripts", "Main.lua")
+    ours = re.compile(rb'^[ \t]*Import[ \t]+"\.\./Mods/ModUtil/[^"\r\n]*"[ \t]*(?:\r?\n|\Z)', re.I | re.M)
+    before = {}
+    try:
+        for name in os.listdir(scripts) if os.path.isdir(scripts) else []:
+            if name.lower().endswith(".lua"):
+                with open(os.path.join(scripts, name), "rb") as f:
+                    data = f.read()
+                if ours.search(data):
+                    before[os.path.join(scripts, name)] = data
+        if not before:
+            return True
+        after = {path: ours.sub(b"", data) for path, data in before.items()}
+        if main not in before:
+            with open(main, "rb") as f:
+                before[main] = after[main] = f.read()
+        text = after[main]
+        # The importer needs its mark in a file it changed, and the unchanged file in Backup.
+        # Without them it would add every line a second time.
+        marked = b"MODIFIED by Mod Importer @" in text
+        if not marked:
+            os.makedirs(os.path.dirname(backup), exist_ok=True)
+            with open(backup, "wb") as f:
+                f.write(text)
+        lines = [b'Import "../Mods/ModUtil/' + name.encode() + b'"' for name in MODUTIL_SCRIPTS]
+        # Before the other mods, which need it, at the end of the file
+        mods = re.search(rb'(?:^[ \t]*Import[ \t]+"\.\./Mods/[^\r\n]*(?:\r?\n|\Z))+(?=\s*(?:-- MODIFIED[^\r\n]*\s*)?\Z)', text, re.M)
+        mark = re.search(rb'^-- MODIFIED by Mod Importer @[^\r\n]*\s*\Z', text, re.M)
+        at = mods.start() if mods else mark.start() if mark else len(text)
+        head = text[:at]
+        if head and not head.endswith(b"\n"):
+            head += b"\r\n"
+        text = head + b"\r\n".join(lines[1:]) + b"\r\n" + text[at:]
+        bom = b"\xef\xbb\xbf" if text.startswith(b"\xef\xbb\xbf") else b""
+        text = bom + lines[0] + b"\r\n" + text[len(bom):]
+        if not marked:
+            text += b"-- MODIFIED by Mod Importer @ " + str(datetime.datetime.now()).encode() + b" "
+        after[main] = text
+        for path, data in after.items():
+            with open(path, "wb") as f:
+                f.write(data)
+        return True
+    except OSError as e:
+        log_func(f"  Warning: Could not change the game's scripts: {e}")
+        for path, data in before.items():
+            try:
+                with open(path, "wb") as f:
+                    f.write(data)
+            except OSError:
+                pass
+        return False
+
+
+def update_modutil(content_dir, log_func):
+    """Replace an out-of-date ModUtil with the version that comes with the installer. The old one is
+    kept in Content/ModUtil-old, where the mod importer does not look. If anything goes wrong,
+    the old one is put back.
+    """
+    folder = os.path.join(content_dir, "Mods", "ModUtil")
+    version = old_modutil_version(folder)
+    if not version:
+        return False
+    old = os.path.join(content_dir, "ModUtil-old")
+    number = 2
+    while os.path.exists(old):
+        old = os.path.join(content_dir, f"ModUtil-old-{number}")
+        number += 1
+    moved = False
+    try:
+        source = get_resource_path("ModUtil")
+        if not all(os.path.isfile(os.path.join(source, name)) for name in MODUTIL_SCRIPTS + ["modfile.txt"]):
+            raise OSError("the new version is missing from the installer")
+        os.rename(folder, old)
+        moved = True
+        shutil.copytree(source, folder)
+        if not import_modutil(content_dir, log_func):
+            raise OSError("the game's scripts did not change")
+    except OSError as e:
+        if moved:
+            try:
+                shutil.rmtree(folder, ignore_errors=True)
+                os.rename(old, folder)
+            except OSError:
+                log_func(f"  Your old ModUtil is in Content/{os.path.basename(old)}.")
+        log_func(f"  Warning: Could not update ModUtil: {e}")
+        log_func("  Please update ModUtil yourself. With an old one, the game can freeze when you change rooms.")
+        return False
+    log_func(f"  Updated ModUtil ({version}) to {MODUTIL_VERSION} for your other mods.")
+    log_func(f"  The old one is in Content/{os.path.basename(old)}. You can delete it if your mods work.")
+    return True
+
+
+def remove_old_imports(content_dir, folders, log_func):
+    """Take the lines that load mods from these folders out of the game's scripts. The mod
+    importer put them there. Lines of other mods stay.
+    """
+    names = b"|".join(re.escape(name.encode()) for name in folders)
+    line = re.compile(rb'^[ \t]*Import[ \t]+"\.\./Mods/(?:' + names + rb')/[^"\r\n]*"[ \t]*(?:\r?\n|\Z)', re.I | re.M)
+    scripts = os.path.join(content_dir, "Scripts")
+    changed = []
+    for name in sorted(os.listdir(scripts)) if os.path.isdir(scripts) else []:
+        if not name.lower().endswith(".lua"):
+            continue
+        path = os.path.join(scripts, name)
+        try:
+            with open(path, "rb") as f:
+                old = f.read()
+            new = line.sub(b"", old)
+            if new != old:
+                with open(path, "wb") as f:
+                    f.write(new)
+                changed.append(name)
+        except OSError as e:
+            log_func(f"  Warning: Could not take old mods out of {name}: {e}")
+    return changed
+
+
 def remove_old_mod_files(game_dir, log_func):
-    """Remove legacy mod files that are no longer needed.
-    Since session 24, all Lua mods are embedded in the DLL. Old external mod files
-    (Content/Mods/ folder, modimporter.py, mod.log) can cause conflicts if left behind
-    (e.g. dual ModUtil versions causing game freezes on room transitions).
+    """Remove the files of our own old versions, which had each mod in a folder in Content/Mods.
+    They are now built into the DLL, and would run twice. Mods from other people are not touched.
+    ModUtil and the mod importer are shared, so they only go if no other mod is left to use them.
+    If there are other mods, an out-of-date ModUtil is updated.
+    Returns a list of what was removed.
     """
     content_dir = os.path.join(game_dir, "Content")
+    mods_dir = os.path.join(content_dir, "Mods")
+    ours = {name.lower() for name in OLD_MOD_FOLDERS}
     removed = []
 
-    # Remove Content/Mods/ folder
-    mods_dir = os.path.join(content_dir, "Mods")
-    if os.path.isdir(mods_dir):
+    def remove(path, name):
         try:
-            import shutil
-            shutil.rmtree(mods_dir)
-            removed.append("Content/Mods/ folder")
-        except Exception as e:
-            log_func(f"  Warning: Could not remove Content/Mods/ folder: {e}")
+            if os.path.isdir(path):
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+            removed.append(name)
+        except OSError as e:
+            log_func(f"  Warning: Could not remove {name}: {e}")
 
-    # Remove modimporter.py
-    modimporter = os.path.join(content_dir, "modimporter.py")
-    if os.path.isfile(modimporter):
-        try:
-            os.remove(modimporter)
-            removed.append("modimporter.py")
-        except Exception as e:
-            log_func(f"  Warning: Could not remove modimporter.py: {e}")
+    found = sorted(os.listdir(mods_dir)) if os.path.isdir(mods_dir) else []
+    for name in found:
+        if name.lower() in ours and os.path.isdir(os.path.join(mods_dir, name)):
+            remove(os.path.join(mods_dir, name), f"Content/Mods/{name}")
+    old_imports = list(OLD_MOD_FOLDERS)
 
-    # Remove mod.log (generated by modimporter.py)
-    mod_log = os.path.join(content_dir, "mod.log")
-    if os.path.isfile(mod_log):
-        try:
-            os.remove(mod_log)
-            removed.append("mod.log")
-        except Exception as e:
-            log_func(f"  Warning: Could not remove mod.log: {e}")
+    others = [name for name in found if name.lower() not in ours and name.lower() != "modutil"]
+    modutil = os.path.join(mods_dir, "ModUtil")
+    update = False
+    if others:
+        update = bool(old_modutil_version(modutil))
+    elif os.path.isdir(modutil) and (removed or old_modutil_version(modutil)):
+        remove(modutil, "Content/Mods/ModUtil")
+        old_imports.append("ModUtil")
+    for name in remove_old_imports(content_dir, old_imports, log_func):
+        log_func(f"  Took the old accessibility mods out of Content/Scripts/{name}.")
+    if update:
+        update_modutil(content_dir, log_func)
 
+    if removed and not os.listdir(mods_dir):
+        for name in ("Mods", "modimporter.py", "mod.log"):
+            if os.path.exists(os.path.join(content_dir, name)):
+                remove(os.path.join(content_dir, name), f"Content/{name}")
+    if others:
+        log_func(f"  Left your other mods alone: {', '.join(others)}")
     return removed
 
 
@@ -569,7 +765,7 @@ class InstallerFrame(wx.Frame):
                         zip_contents = zf.namelist()
 
                         # Extract DLL files to x64 directory
-                        for filename in INSTALL_FILES:
+                        for filename in INSTALL_FILES + OLD_SPEECH_FILES:
                             # Find the file in the zip (could be at root or in a subfolder)
                             zip_path = self._find_in_zip(zip_contents, filename)
                             if zip_path:
@@ -587,6 +783,9 @@ class InstallerFrame(wx.Frame):
                                     msg = f"Error installing {filename}: {e}"
                                     errors.append(msg)
                                     self.log(f"  Error: {msg}")
+                            elif filename in OLD_SPEECH_FILES:
+                                if not errors:
+                                    self._remove_old_speech_file(x64_dir, filename)
                             else:
                                 msg = f"{filename} not found in zip."
                                 errors.append(msg)
@@ -746,14 +945,14 @@ class InstallerFrame(wx.Frame):
         except Exception as e:
             errors.append(f"Unexpected error: {e}")
 
-        # Clean up old mod files (Content/Mods/, modimporter.py, mod.log)
+        # Clean up the folders our old versions installed in Content/Mods
         # Content is next to the x64 folder, or next to Hades.exe if there is no x64 folder
         game_dir = os.path.dirname(x64_dir) if os.path.basename(x64_dir).lower() == "x64" else x64_dir
         self.log("Checking for old mod files...")
         removed = remove_old_mod_files(game_dir, self.log)
         if removed:
-            self.log(f"  Removed legacy files: {', '.join(removed)}")
-            self.log("  (All mods are now embedded in the DLL — external mod files are no longer needed.)")
+            self.log(f"  Removed old accessibility mod files: {', '.join(removed)}")
+            self.log("  They are now built into the mod.")
         else:
             self.log("  No old mod files found.")
 
@@ -761,7 +960,7 @@ class InstallerFrame(wx.Frame):
         def finish():
             self.install_btn.Enable()
             if errors:
-                self.log(f"\nInstallation completed with errors. {copied}/{len(INSTALL_FILES)} files installed.")
+                self.log(f"\nInstallation completed with errors. {copied} files installed.")
             else:
                 self.log(f"\nInstallation complete! {copied} files installed to {x64_dir}")
                 self.installed = True
@@ -771,6 +970,17 @@ class InstallerFrame(wx.Frame):
                     self.log(f"Installed version: {installed_tag}")
 
         wx.CallAfter(finish)
+
+    def _remove_old_speech_file(self, x64_dir, filename):
+        """Remove a speech file of an older mod version that the installed one does not use."""
+        path = os.path.join(x64_dir, filename)
+        if not os.path.isfile(path):
+            return
+        try:
+            os.remove(path)
+            self.log(f"  Removed {filename}. The mod no longer needs it.")
+        except OSError as e:
+            self.log(f"  Could not remove {filename}, which the mod no longer needs: {e}")
 
     @staticmethod
     def _find_in_zip(zip_contents, filename):

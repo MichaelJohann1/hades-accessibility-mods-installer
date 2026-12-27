@@ -5,7 +5,7 @@ a = Analysis(
     ['installer.py'],
     pathex=[],
     binaries=[('nvdaControllerClient64.dll', '.')],
-    datas=[],
+    datas=[('ModUtil', 'ModUtil')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

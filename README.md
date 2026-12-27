@@ -6,6 +6,10 @@ The files normally go in the game's `x64` folder. If there is no `x64` folder, t
 
 [Download the latest installer](https://github.com/MichaelJohann1/hades-accessibility-mods-installer/releases/latest/download/HadesAccessibilityInstaller.exe)
 
+If old versions of the accessibility mods are in the game's `Content\Mods` folder, the installer removes them. It leaves mods from other people alone. If those mods use an outdated [ModUtil](https://github.com/SGG-Modding/ModUtil), the installer updates it to 2.10.0, the last version for this game, and keeps the old one in `Content\ModUtil-old`.
+
+ModUtil comes with the installer, in the `ModUtil` folder, under the MIT License (see `ModUtil/LICENSE`).
+
 ## Building from source
 
 Python 3.12+ required.

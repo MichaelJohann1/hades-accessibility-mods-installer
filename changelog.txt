@@ -1,5 +1,10 @@
 Hades Accessibility Mods Installer Changelog
 
+*Version 1.13: Released 12/27/2026
+Works with mod version 38 and newer, which have speech built in. The installer no longer expects Tolk.dll and nvdaControllerClient64.dll in those versions, and removes them from the game folder if an older version put them there.
+The installer no longer deletes the whole Content\Mods folder. It only removes the folders of our own old accessibility mods, and the lines in the game's scripts that load them. Mods from other people stay. ModUtil and modimporter.py are only removed if you have no other mods.
+If you have other mods and an outdated ModUtil, the installer updates it to 2.10.0, the last version for this game. You do not need to run modimporter.py again. Your old ModUtil is kept in Content\ModUtil-old. If the update fails, the old one is put back and the installer tells you.
+
 *Version 1.12: Released 12/24/2026
 If the game has no x64 folder, the installer now looks for Hades.exe in the folder you chose, and up to two folders inside it, and puts the mod files next to it. Before, it stopped with an error.
 If Hades.exe is not in the folder you chose, the installer now says so.
